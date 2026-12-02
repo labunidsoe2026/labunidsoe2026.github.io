@@ -193,7 +193,7 @@ dialog::backdrop{background:rgba(0,0,0,.55)} .dialog-body{padding:22px}
           <input id="kategoriBaru" placeholder="Contoh: Laboratorium KMB">
         </div>
         <div class="field full"><label>Deskripsi</label><textarea id="deskripsi"></textarea></div>
-        <div class="field full"><label>Pilih Foto</label><input id="foto" multiple type="file" accept="image/*"><div class="small">Pilih satu atau beberapa foto. Maksimal 10 MB per foto.</div></div><div id="antrian" class="full" aria-live="polite"></div>
+        <div class="field full"><label>Pilih Foto</label><button type="button" class="primary" id="pilihBanyak">+ Tambahkan Foto ke Daftar</button><input hidden id="foto" multiple type="file" accept="image/*"><div class="small">Pilih satu atau beberapa foto. Maksimal 10 MB per foto.</div></div><div id="antrian" class="full" aria-live="polite"></div>
       </div>
       <div class="actions">
         <button id="uploadBtn" class="primary" type="button">Upload & Simpan</button>
@@ -701,10 +701,14 @@ function clearBatch(){
  ["judul","deskripsi"].forEach(id=>$(id).closest(".field").style.display="");
 }
 $("resetBtn").addEventListener("click",clearBatch);
+$("pilihBanyak").onclick=()=>$("foto").click();
 $("foto").onchange=()=>{
- clearBatch();clearStatus("uploadStatus");
+ clearStatus("uploadStatus");
  const files=Array.from($("foto").files);
+ $("foto").value="";
+ if(batch.length===1){batch[0].title.value=$("judul").value.trim()||batch[0].title.value;batch[0].desc.value=$("deskripsi").value}
  for(const file of files){
+ if(batch.some(r=>r.file.name===file.name && r.file.size===file.size && r.file.lastModified===file.lastModified))continue;
  const card=document.createElement("div");card.className="card";
  const img=document.createElement("img");const preview=URL.createObjectURL(file);img.src=preview;img.alt=file.name;img.style="max-width:145px;max-height:110px";
  const title=document.createElement("input"),desc=document.createElement("textarea"),status=document.createElement("p");
@@ -712,7 +716,9 @@ $("foto").onchange=()=>{
  for(const [label,input] of [["Judul foto",title],["Keterangan",desc]]){const l=document.createElement("label");l.textContent=label;l.append(input);card.append(l);l.hidden=files.length===1}
  card.append(status);$("antrian").append(card);batch.push({file,title,desc,status,preview,key:crypto.randomUUID()+"-"+safeName(file.name)});
  }
- if(files.length>1)for(const id of ["judul","deskripsi"])$(id).closest(".field").style.display="none";
+ if(batch.length>1)for(const r of batch){r.title.parentElement.hidden=false;r.desc.parentElement.hidden=false}
+ setStatus("uploadStatus",batch.length+" foto dalam daftar. Tambahkan lagi atau klik Upload & Simpan.");
+ if(batch.length>1)for(const id of ["judul","deskripsi"])$(id).closest(".field").style.display="none";
 };
 $("uploadBtn").onclick=async()=>{
  if(running)return;
