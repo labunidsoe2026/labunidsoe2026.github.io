@@ -182,7 +182,7 @@ dialog::backdrop{background:rgba(0,0,0,.55)} .dialog-body{padding:22px}
     <div class="card">
       <h2>Tambah Foto Galeri</h2>
       <div class="grid">
-        <div class="field"><label>Judul</label><input id="judul" placeholder="Contoh: Praktikum RJP"></div>
+        <div class="field"><label>Judul bersama (opsional, kosongkan untuk memakai nama file)</label><input id="judul" placeholder="Contoh: Praktikum RJP"></div>
         <div class="field">
           <label>Kelompok / Kategori</label>
           <select id="kategoriSelect"><option value="">Tanpa kategori</option></select>
@@ -192,11 +192,11 @@ dialog::backdrop{background:rgba(0,0,0,.55)} .dialog-body{padding:22px}
           <label>Kategori Baru (opsional)</label>
           <input id="kategoriBaru" placeholder="Contoh: Laboratorium KMB">
         </div>
-        <div class="field full"><label>Deskripsi</label><textarea id="deskripsi"></textarea></div>
-        <div class="field full"><label>Pilih Foto</label><input id="foto" type="file" accept="image/*"><div class="small">Maksimal 10 MB.</div></div>
+        <div class="field full"><label>Keterangan untuk semua foto (opsional)</label><textarea id="deskripsi"></textarea></div>
+        <div class="field full"><label>Pilih Foto</label><button type="button" class="primary" id="pilihBanyak">Pilih Beberapa Foto</button><button class="primary" type="button" id="pilihFolder">Pilih Satu Folder Foto</button><input hidden id="folderFoto" type="file" webkitdirectory multiple><input hidden id="foto" multiple type="file" accept="image/*"><div class="small">Pilih satu atau beberapa foto. Maksimal 10 MB per foto.</div></div><div id="antrian" class="full" aria-live="polite"></div>
       </div>
       <div class="actions">
-        <button id="uploadBtn" class="primary" type="button">Upload & Simpan</button>
+        <button id="uploadBtn" class="primary" type="button">Unggah Semua Foto</button>
         <button id="resetBtn" class="secondary" type="button">Kosongkan</button>
       </div>
       <div id="uploadStatus" class="status"></div>
@@ -694,50 +694,65 @@ $("resetBtn").addEventListener("click",()=>{
   $("deskripsi").value=""; $("foto").value=""; clearStatus("uploadStatus");
 });
 
-$("uploadBtn").addEventListener("click",async()=>{
-  clearStatus("uploadStatus");
-  const judul=$("judul").value.trim();
-  const kategoriBaru=$("kategoriBaru").value.trim();
-  const kategori=kategoriBaru || $("kategoriSelect").value.trim();
-  const deskripsi=$("deskripsi").value.trim();
-  const file=$("foto").files[0];
-
-  if(!judul||!file) return setStatus("uploadStatus","Judul dan foto wajib diisi.","err");
-  if(file.size>10*1024*1024) return setStatus("uploadStatus","Ukuran foto melebihi 10 MB.","err");
-
-  $("uploadBtn").disabled=true; $("uploadBtn").textContent="Mengupload...";
-  const fileName=safeName(file.name);
-
-  try{
-    const up=await apiFetch("/storage/v1/object/galery/"+encodeURIComponent(fileName),{
-      method:"POST",
-      headers:{"Content-Type":file.type||"application/octet-stream","x-upsert":"false"},
-      body:file
-    });
-    if(!up.ok) throw new Error("Upload gagal: "+await up.text());
-
-    const publicUrl=BASE_URL+"/storage/v1/object/public/galery/"+encodeURIComponent(fileName);
-    const db=await apiFetch("/rest/v1/galery",{
-      method:"POST",
-      headers:{"Content-Type":"application/json","Prefer":"return=minimal"},
-      body:JSON.stringify({judul,kategori,deskripsi,url_foto:publicUrl,nama_file:fileName})
-    });
-    if(!db.ok){
-      await apiFetch("/storage/v1/object/galery/"+encodeURIComponent(fileName),{method:"DELETE"});
-      throw new Error("Data gagal disimpan: "+await db.text());
-    }
-
-    $("judul").value=""; $("kategoriSelect").value=""; $("kategoriBaru").value="";
-    $("deskripsi").value=""; $("foto").value="";
-    await loadGalleryData();
-    setStatus("uploadStatus","Foto berhasil ditambahkan.","ok");
-  }catch(err){
-    setStatus("uploadStatus",err.message,"err");
-  }finally{
-    $("uploadBtn").disabled=false; $("uploadBtn").textContent="Upload & Simpan";
-  }
-});
-
+let batch=[],running=false;
+function clearBatch(){
+ batch.forEach(r=>URL.revokeObjectURL(r.preview)); batch=[];$("antrian").replaceChildren();
+ ["judul","deskripsi"].forEach(id=>$(id).closest(".field").hidden=false);
+ ["judul","deskripsi"].forEach(id=>$(id).closest(".field").style.display="");
+}
+$("resetBtn").addEventListener("click",clearBatch);
+$("pilihBanyak").onclick=()=>$("foto").click();
+$("pilihFolder").onclick=()=>$("folderFoto").click();
+function tambahPilihan(event){
+ const files=Array.from(event.target.files);
+ event.target.value="";
+ for(const file of files){
+   if(!file.type.startsWith("image/"))continue;
+   const path=file.webkitRelativePath || file.name;
+   if(batch.some(row=>row.path===path && row.file.size===file.size && row.file.lastModified===file.lastModified))continue;
+   const card=document.createElement("div");
+   const img=document.createElement("img");
+   const preview=URL.createObjectURL(file);
+   img.loading="lazy";img.src=preview;img.alt="";
+   img.style="width:64px;height:48px;object-fit:contain;vertical-align:middle;margin:6px";
+   const status=document.createElement("span");
+   card.append(img,document.createTextNode(file.name+" "),status);
+   $("antrian").append(card);
+   batch.push({file,path,preview,status,key:crypto.randomUUID()+"-"+safeName(file.name)});
+ }
+ setStatus("uploadStatus",batch.length+" foto dalam daftar. Klik Unggah Semua Foto.");
+}
+$("foto").onchange=tambahPilihan;
+$("folderFoto").onchange=tambahPilihan;
+$("uploadBtn").onclick=async()=>{
+ if(running)return;
+ if(!batch.length)return setStatus("uploadStatus","Pilih foto terlebih dahulu.","err");
+ if(!accessToken || currentUserId!==ADMIN_UID)return setStatus("uploadStatus","Silakan login sebagai admin.","err");
+ const token=accessToken, kategori=$("kategoriBaru").value.trim()||$("kategoriSelect").value;
+ const req=(path,opts={})=>{if(token!==accessToken||currentUserId!==ADMIN_UID)throw Error("Sesi berubah. Login kembali.");return apiFetch(path,opts)};
+ const controls=[...$("addPanel").querySelectorAll("input,textarea,select,button")];running=true;controls.forEach(e=>e.disabled=true);
+ try{
+ for(const [i,r] of batch.entries()){
+ if(r.done)continue;
+ setStatus("uploadStatus","Memproses foto "+(i+1)+" dari "+batch.length+"…");
+ try{
+ const judul=$("judul").value.trim() || r.file.name.replace(/\.[^.]+$/,"") || r.file.name;
+ const keterangan=$("deskripsi").value.trim();
+ if(!judul || !r.file.type.startsWith("image/") || !r.file.size || r.file.size>10485760)throw Error("Periksa judul, jenis gambar, dan batas 10 MB.");
+ const key=encodeURIComponent(r.key);
+ if(r.attempted){const check=await req("/rest/v1/galery?nama_file=eq."+key+"&select=id");if(!check.ok)throw Error("Gagal memeriksa hasil sebelumnya.");if((await check.json()).length){r.done=true;r.status.textContent="Sudah tersimpan.";continue}}
+ if(!r.uploaded){const up=await req("/storage/v1/object/galery/"+key,{method:"POST",headers:{"Content-Type":r.file.type,"x-upsert":"false"},body:r.file});if(!up.ok)throw Error("Unggah gagal: "+await up.text());r.uploaded=true}
+ r.attempted=true;
+ const db=await req("/rest/v1/galery",{method:"POST",headers:{"Content-Type":"application/json",Prefer:"return=representation"},body:JSON.stringify({judul,keterangan,deskripsi:keterangan,kategori,nama_file:r.key,url_foto:BASE_URL+"/storage/v1/object/public/galery/"+key})});
+ if(!db.ok)throw Error(await db.text());if((await db.json()).length!==1)throw Error("Data belum terkonfirmasi.");
+ r.done=true;r.status.textContent="Tersimpan.";
+ }catch(e){r.status.textContent="Belum tersimpan: "+e.message}
+ }
+ const ok=batch.filter(r=>r.done).length;
+ setStatus("uploadStatus",ok+" dari "+batch.length+" foto tersimpan."+(ok<batch.length?" Periksa pesan tiap foto, lalu klik Unggah Semua Foto untuk mencoba sisanya.":""),ok===batch.length?"ok":"err");
+ if(ok)await loadGalleryData().catch(()=>{});
+ }finally{controls.forEach(e=>e.disabled=false);running=false}
+};
 function esc(v){
   return String(v??"").replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;").replaceAll("'","&#039;");
 }
