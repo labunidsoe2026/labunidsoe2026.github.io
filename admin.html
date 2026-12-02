@@ -508,7 +508,7 @@ Isi formulir Nama Laboratorium, Keterangan, dan Foto di bawah, lalu klik Simpan 
   <h2>Edit Foto</h2>
   <input id="editId" type="hidden">
   <div class="grid">
-    <div class="field"><label>Judul</label><input id="editJudul"></div>
+    <div class="field"><label for="editJudul">Nama Foto</label><input id="editJudul"></div>
     <div class="field"><label>Kategori</label><input id="editKategori"></div>
     <div class="field full"><label>Deskripsi</label><textarea id="editDeskripsi"></textarea></div>
   </div>
@@ -716,9 +716,18 @@ function tambahPilihan(event){
    img.loading="lazy";img.src=preview;img.alt="";
    img.style="width:64px;height:48px;object-fit:contain;vertical-align:middle;margin:6px";
    const status=document.createElement("span");
-   card.append(img,document.createTextNode(file.name+" "),status);
-   $("antrian").append(card);
-   batch.push({file,path,preview,status,key:crypto.randomUUID()+"-"+safeName(file.name)});
+   const nameInput=document.createElement("input");
+   nameInput.type="text";nameInput.hidden=true;nameInput.placeholder="Nama foto";
+   nameInput.setAttribute("aria-label","Nama foto "+file.name);
+   const rename=document.createElement("button");
+   rename.type="button";rename.className="secondary";rename.textContent="Edit Nama";
+   const entry={file,path,preview,status,nameInput,rename,key:crypto.randomUUID()+"-"+safeName(file.name)};
+   rename.onclick=()=>{
+     nameInput.hidden=!nameInput.hidden;
+     if(!nameInput.hidden){nameInput.focus();nameInput.select()}
+   };
+   card.append(img,document.createTextNode(file.name+" "),rename,nameInput,status);
+   $("antrian").append(card);batch.push(entry);
  }
  setStatus("uploadStatus",batch.length+" foto dalam daftar. Klik Unggah Semua Foto.");
 }
@@ -736,7 +745,7 @@ $("uploadBtn").onclick=async()=>{
  if(r.done)continue;
  setStatus("uploadStatus","Memproses foto "+(i+1)+" dari "+batch.length+"…");
  try{
- const judul=$("judul").value.trim() || r.file.name.replace(/\.[^.]+$/,"") || r.file.name;
+ const judul=r.nameInput.value.trim() || $("judul").value.trim() || r.file.name.replace(/\.[^.]+$/,"") || r.file.name;
  const keterangan=$("deskripsi").value.trim();
  if(!judul || !r.file.type.startsWith("image/") || !r.file.size || r.file.size>10485760)throw Error("Periksa judul, jenis gambar, dan batas 10 MB.");
  const key=encodeURIComponent(r.key);
@@ -751,7 +760,7 @@ $("uploadBtn").onclick=async()=>{
  const ok=batch.filter(r=>r.done).length;
  setStatus("uploadStatus",ok+" dari "+batch.length+" foto tersimpan."+(ok<batch.length?" Periksa pesan tiap foto, lalu klik Unggah Semua Foto untuk mencoba sisanya.":""),ok===batch.length?"ok":"err");
  if(ok)await loadGalleryData().catch(()=>{});
- }finally{controls.forEach(e=>e.disabled=false);running=false}
+ }finally{controls.forEach(e=>e.disabled=false);for(const r of batch){if(r.done){r.rename.disabled=true;r.nameInput.disabled=true}}running=false}
 };
 function esc(v){
   return String(v??"").replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;").replaceAll("'","&#039;");
@@ -783,7 +792,7 @@ function renderManage(){
         <h3>${esc(item.judul||"Tanpa judul")}</h3>
         <div class="desc">${esc(item.deskripsi||"")}</div>
         <div class="item-actions">
-          <button type="button" class="secondary edit">Edit</button>
+          <button type="button" class="secondary edit">Edit Nama / Detail</button>
           <button type="button" class="danger del">Hapus</button>
         </div>
       </div>`;
